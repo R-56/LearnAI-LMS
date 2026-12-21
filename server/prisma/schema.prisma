@@ -1,0 +1,221 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  INSTRUCTOR
+  STUDENT
+}
+
+enum CourseStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum QuizStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum QuestionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum MaterialStatus {
+  UPLOADED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(STUDENT)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  instructorCourses Course[]      @relation("CourseInstructor")
+  enrollments       Enrollment[]
+  attempts          QuizAttempt[]
+  progress          Progress[]
+}
+
+model Course {
+  id           String       @id @default(uuid())
+  title        String
+  description  String       @db.Text
+  category     String?
+  status       CourseStatus @default(DRAFT)
+  instructorId String
+
+  instructor User @relation("CourseInstructor", fields: [instructorId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  materials   StudyMaterial[]
+  quizzes     Quiz[]
+  enrollments Enrollment[]
+  progress    Progress[]
+
+  @@index([instructorId])
+  @@index([status])
+}
+
+model Enrollment {
+  id         String   @id @default(uuid())
+  studentId  String
+  courseId   String
+  enrolledAt DateTime @default(now())
+
+  student User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, courseId])
+  @@index([courseId])
+}
+
+model StudyMaterial {
+  id           String         @id @default(uuid())
+  title        String
+  originalName String
+  filePath     String
+  mimeType     String
+  fileSize     Int
+  extractedText String? @db.Text
+  status       MaterialStatus @default(UPLOADED)
+  courseId     String
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  questions Question[] @relation("MaterialQuestions")
+
+  @@index([courseId])
+}
+
+model Quiz {
+  id               String     @id @default(uuid())
+  title            String
+  description      String?    @db.Text
+  durationMinutes  Int        @default(15)
+  shuffleQuestions Boolean    @default(true)
+  shuffleOptions   Boolean    @default(true)
+  status           QuizStatus @default(DRAFT)
+  publishedAt      DateTime?
+  courseId         String
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  questions Question[]
+  attempts  QuizAttempt[]
+
+  @@index([courseId])
+  @@index([status])
+}
+
+model Question {
+  id               String         @id @default(uuid())
+  text             String         @db.Text
+  explanation      String?        @db.Text
+  sourceExcerpt    String?        @db.Text
+  status           QuestionStatus @default(PENDING)
+  points           Int            @default(1)
+  quizId           String
+  sourceMaterialId String?
+
+  quiz Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+
+  sourceMaterial StudyMaterial? @relation("MaterialQuestions", fields: [sourceMaterialId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  options Option[]
+  answers Answer[]
+
+  @@index([quizId])
+  @@index([status])
+}
+
+model Option {
+  id         String  @id @default(uuid())
+  text       String  @db.Text
+  isCorrect  Boolean @default(false)
+  questionId String
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+}
+
+model QuizAttempt {
+  id          String        @id @default(uuid())
+  status      AttemptStatus @default(IN_PROGRESS)
+  startedAt   DateTime      @default(now())
+  expiresAt   DateTime
+  submittedAt DateTime?
+  score       Int           @default(0)
+  totalPoints Int           @default(0)
+  studentId   String
+  quizId      String
+
+  student User @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  quiz    Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+
+  answers Answer[]
+
+  @@index([studentId, quizId])
+  @@index([status])
+}
+
+model Answer {
+  id               String  @id @default(uuid())
+  selectedOptionId String?
+  isCorrect        Boolean @default(false)
+  awardedPoints    Int     @default(0)
+  attemptId        String
+  questionId       String
+
+  attempt  QuizAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([attemptId, questionId])
+}
+
+model Progress {
+  id               String    @id @default(uuid())
+  percentCompleted Float     @default(0)
+  completedAt      DateTime?
+  updatedAt        DateTime  @updatedAt
+  studentId        String
+  courseId         String
+
+  student User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, courseId])
+}
