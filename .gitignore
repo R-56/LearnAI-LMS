@@ -1,1 +1,5 @@
 node_modules
+
+# Local password reset utilities
+server/scripts/reset-student-password.js
+server/src/scripts/reset-instructor-password.js
