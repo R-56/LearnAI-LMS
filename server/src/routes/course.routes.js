@@ -1,4 +1,4 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 
 import {
   createCourse,
@@ -61,4 +61,3 @@ router.patch(
 router.get("/:id", authenticate, getCourseById);
 
 export default router;
-// eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIzMjM3ZjJkYS0yN2YyLTQ1NTMtYWUyOC02YmFhMWY0ZjcwYmIiLCJyb2xlIjoiSU5TVFJVQ1RPUiIsImlhdCI6MTc5Nzg4NDgwNywiZXhwIjoxNzk3ODg4NDA3LCJhdWQiOiJsZWFybmFpLWNsaWVudCIsImlzcyI6ImxlYXJuYWktbG1zIn0.wIi-4P_FanTcP7shUw9lO8GYYSDX4sS577qfqhNjOjs
