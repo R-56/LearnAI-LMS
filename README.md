@@ -1,7 +1,7 @@
-v align="center">LearnAI-LMS
+LearnAI-LMS
 AI-Powered Learning Management & Assessment Platform
 Turn course materials into instructor-reviewed AI quizzes and engaging student assessments.
-</div>📌 Overview
+📌 Overview
 LearnAI-LMS is a full-stack Learning Management System (LMS) that helps instructors create and publish courses, upload study materials, and generate multiple-choice quizzes from those materials using Google Gemini.
 
 AI-generated questions are saved as drafts for instructor review and approval before publication. Students can browse published courses, enroll, access learning materials, take timed quizzes, and review their scores and attempt history.
@@ -312,7 +312,4 @@ Before presenting a release, verify these flows in the running application:
 - [ ] Submitted scores and quiz history display correctly.
 📄 License
 No license is currently specified in this repository. All rights are reserved by default unless the repository owner adds a license. Contact the owner before reusing or redistributing this project.
-<div align="center">Built with React, Node.js, PostgreSQL, Prisma, and Google Gemini.
 
-Back to top
-</div>
