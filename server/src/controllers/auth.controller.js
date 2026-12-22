@@ -1,4 +1,4 @@
-﻿import bcrypt from "bcryptjs";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import {
@@ -45,7 +45,7 @@ export const register = async (req, res) => {
       });
     }
 
-    const { name, email, password } = validation.data;
+    const { name, email, password, role } = validation.data;
     const normalizedEmail = email.toLowerCase();
 
     const existingUser = await prisma.user.findUnique({
@@ -66,7 +66,7 @@ export const register = async (req, res) => {
         name,
         email: normalizedEmail,
         passwordHash: hashedPassword,
-        role: "STUDENT"
+        role
       }
     });
 
