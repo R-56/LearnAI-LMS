@@ -54,8 +54,38 @@ export const getAvailableQuizzes = async (req, res, next) => {
   }
 };
 
-// Student starts a published quiz
+const buildResumePayload = (quiz, activeAttempt, savedAnswers = []) => {
+  const resumeQuestions = quiz.questions.map((question) => ({
+    id: question.id,
+    text: question.text,
+    points: question.points,
+    options: question.options.map((option) => ({
+      id: option.id,
+      text: option.text
+    }))
+  }));
 
+  const totalPoints = quiz.questions.reduce(
+    (sum, question) => sum + question.points,
+    0
+  );
+
+  return {
+    attemptId: activeAttempt.id,
+    quizId: quiz.id,
+    title: quiz.title,
+    durationMinutes: quiz.durationMinutes,
+    startedAt: activeAttempt.startedAt,
+    expiresAt: activeAttempt.expiresAt,
+    totalQuestions: resumeQuestions.length,
+    totalPoints,
+    questions: resumeQuestions,
+    answers: savedAnswers,
+    resumed: true
+  };
+};
+
+// Student starts a published quiz
 export const startQuizAttempt = async (req, res, next) => {
   try {
     const { quizId } = req.params;
@@ -79,8 +109,6 @@ export const startQuizAttempt = async (req, res, next) => {
           include: {
             options: {
               select: {
-    //               questionId: true,
-    //   selectedOptionId: true
                 id: true,
                 text: true
               }
@@ -104,167 +132,179 @@ export const startQuizAttempt = async (req, res, next) => {
       });
     }
 
-    // Check existing attempts
-    const attempts = await prisma.quizAttempt.findMany({
-      where: {
-        studentId,
-        quizId
-      },
-      orderBy: {
-        startedAt: "desc"
-      }
-    });
-    // Mark expired attempts before checking active attempts
-    const currentTime = new Date();
-console.log("SERVER CURRENT TIME:", new Date());
-console.log(
-  "ATTEMPT EXPIRY TIMES:",
-  attempts.map((item) => ({
-    id: item.id,
-    status: item.status,
-    expiresAt: item.expiresAt
-  }))
-);
-    const expiredAttempts = attempts.filter(
-      (item) =>
-        item.status === "IN_PROGRESS" &&
-       item.expiresAt <= currentTime
-    );
+    const lockKey = `${studentId}:${quizId}`;
 
-    if (expiredAttempts.length > 0) {
-      await prisma.quizAttempt.updateMany({
-        where: {
-          id: {
-            in: expiredAttempts.map((item) => item.id)
+    let outcome;
+    try {
+      outcome = await prisma.$transaction(async (tx) => {
+        // Serialize concurrent start attempts for the same (studentId, quizId).
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text AS locked`;
+
+        // Check existing attempts
+        const attempts = await tx.quizAttempt.findMany({
+          where: {
+            studentId,
+            quizId
           },
-          status: "IN_PROGRESS"
-        },
-        data: {
-          status: "EXPIRED"
+          orderBy: {
+            startedAt: "desc"
+          }
+        });
+
+        // Mark expired attempts before checking active attempts
+        const currentTime = new Date();
+        const expiredAttempts = attempts.filter(
+          (item) =>
+            item.status === "IN_PROGRESS" &&
+            item.expiresAt <= currentTime
+        );
+
+        if (expiredAttempts.length > 0) {
+          await tx.quizAttempt.updateMany({
+            where: {
+              id: {
+                in: expiredAttempts.map((item) => item.id)
+              },
+              status: "IN_PROGRESS"
+            },
+            data: {
+              status: "EXPIRED"
+            }
+          });
         }
+
+        // Prevent duplicate active attempts
+        const activeAttempt = attempts.find(
+          (item) =>
+            item.status === "IN_PROGRESS" &&
+            item.expiresAt > currentTime
+        );
+
+        if (activeAttempt) {
+          const savedAnswers = await tx.answer.findMany({
+            where: { attemptId: activeAttempt.id },
+            select: {
+              questionId: true,
+              selectedOptionId: true
+            }
+          });
+
+          return {
+            statusCode: 200,
+            message: "Existing quiz attempt resumed successfully",
+            data: buildResumePayload(quiz, activeAttempt, savedAnswers)
+          };
+        }
+
+        // Enforce retake policy
+        if (attempts.length > 0 && !quiz.allowRetakes) {
+          return {
+            statusCode: 403,
+            error: "Retakes are not allowed for this quiz."
+          };
+        }
+
+        if (attempts.length >= quiz.maxAttempts) {
+          return {
+            statusCode: 403,
+            error: `Maximum attempts reached. You can attempt this quiz only ${quiz.maxAttempts} time(s).`
+          };
+        }
+
+        const now = new Date();
+        const expiresAt = new Date(
+          now.getTime() + quiz.durationMinutes * 60 * 1000
+        );
+
+        const questions = quiz.shuffleQuestions
+          ? shuffleArray(quiz.questions)
+          : quiz.questions;
+
+        const safeQuestions = questions.map((question) => ({
+          id: question.id,
+          text: question.text,
+          points: question.points,
+          options: quiz.shuffleOptions
+            ? shuffleArray(question.options)
+            : question.options
+        }));
+
+        const totalPoints = quiz.questions.reduce(
+          (sum, question) => sum + question.points,
+          0
+        );
+
+        const attempt = await tx.quizAttempt.create({
+          data: {
+            studentId,
+            quizId,
+            status: "IN_PROGRESS",
+            startedAt: now,
+            expiresAt,
+            totalPoints
+          }
+        });
+
+        return {
+          statusCode: 201,
+          message: "Quiz started successfully",
+          data: {
+            attemptId: attempt.id,
+            quizId,
+            title: quiz.title,
+            durationMinutes: quiz.durationMinutes,
+            startedAt: attempt.startedAt,
+            expiresAt: attempt.expiresAt,
+            totalQuestions: safeQuestions.length,
+            totalPoints,
+            questions: safeQuestions
+          }
+        };
       });
-    }
+    } catch (error) {
+      // Defensive fallback if the partial unique index rejects a concurrent insert.
+      if (error?.code === "P2002") {
+        const existingActive = await prisma.quizAttempt.findFirst({
+          where: {
+            studentId,
+            quizId,
+            status: "IN_PROGRESS",
+            expiresAt: { gt: new Date() }
+          },
+          orderBy: { startedAt: "desc" }
+        });
 
-    // Prevent duplicate active attempts
-   const activeAttempt = attempts.find(
-  (item) =>
-    item.status === "IN_PROGRESS" &&
-    item.expiresAt > currentTime
-);
-   if (activeAttempt) {
-  const resumeQuestions = quiz.questions.map((question) => ({
-    id: question.id,
-    text: question.text,
-    points: question.points,
-    options: question.options.map((option) => ({
-      id: option.id,
-      text: option.text
-    }))
-  }));
+        if (existingActive) {
+          const savedAnswers = await prisma.answer.findMany({
+            where: { attemptId: existingActive.id },
+            select: {
+              questionId: true,
+              selectedOptionId: true
+            }
+          });
 
-  const totalPoints = quiz.questions.reduce(
-    (sum, question) => sum + question.points,
-    0
-  );
-
-  return res.status(200).json({
-    success: true,
-    message: "Existing quiz attempt resumed successfully",
-    data: {
-      attemptId: activeAttempt.id,
-      quizId,
-      title: quiz.title,
-      durationMinutes: quiz.durationMinutes,
-      startedAt: activeAttempt.startedAt,
-      expiresAt: activeAttempt.expiresAt,
-      totalQuestions: resumeQuestions.length,
-      totalPoints,
-      questions: resumeQuestions,
-      resumed: true
-    }
-  });
-}
-
-    // Enforce retake policy
-    if (attempts.length > 0 && !quiz.allowRetakes) {
-      return res.status(403).json({
-        success: false,
-        message: "Retakes are not allowed for this quiz."
-      });
-    }
-
-    if (attempts.length >= quiz.maxAttempts) {
-      return res.status(403).json({
-        success: false,
-        message: `Maximum attempts reached. You can attempt this quiz only ${quiz.maxAttempts} time(s).`
-      });
-    }
-
-
-    // Enforce retake policy
-    if (attempts.length > 0 && !quiz.allowRetakes) {
-      return res.status(403).json({
-        success: false,
-        message: "Retakes are not allowed for this quiz."
-      });
-    }
-
-    if (attempts.length >= quiz.maxAttempts) {
-      return res.status(403).json({
-        success: false,
-        message: `Maximum attempts reached. You can attempt this quiz only ${quiz.maxAttempts} time(s).`
-      });
-    }
-
-    const now = new Date();
-
-    const expiresAt = new Date(
-      now.getTime() + quiz.durationMinutes * 60 * 1000
-    );
-
-    const questions = quiz.shuffleQuestions
-      ? shuffleArray(quiz.questions)
-      : quiz.questions;
-
-    const safeQuestions = questions.map((question) => ({
-      id: question.id,
-      text: question.text,
-      points: question.points,
-      options: quiz.shuffleOptions
-        ? shuffleArray(question.options)
-        : question.options
-    }));
-
-    const totalPoints = quiz.questions.reduce(
-      (sum, question) => sum + question.points,
-      0
-    );
-
-    const attempt = await prisma.quizAttempt.create({
-      data: {
-        studentId,
-        quizId,
-        status: "IN_PROGRESS",
-        startedAt: now,
-        expiresAt,
-        totalPoints
+          return res.status(200).json({
+            success: true,
+            message: "Existing quiz attempt resumed successfully",
+            data: buildResumePayload(quiz, existingActive, savedAnswers)
+          });
+        }
       }
-    });
 
-    return res.status(201).json({
+      throw error;
+    }
+
+    if (outcome.error) {
+      return res.status(outcome.statusCode).json({
+        success: false,
+        message: outcome.error
+      });
+    }
+
+    return res.status(outcome.statusCode).json({
       success: true,
-      message: "Quiz started successfully",
-      data: {
-        attemptId: attempt.id,
-        quizId,
-        title: quiz.title,
-        durationMinutes: quiz.durationMinutes,
-        startedAt: attempt.startedAt,
-        expiresAt: attempt.expiresAt,
-        totalQuestions: safeQuestions.length,
-        totalPoints,
-        questions: safeQuestions
-      }
+      message: outcome.message,
+      data: outcome.data
     });
 
   } catch (error) {
@@ -402,6 +442,12 @@ export const submitQuizAttempt = async (req, res, next) => {
         studentId: req.user.id
       },
       include: {
+        answers: {
+          select: {
+            questionId: true,
+            selectedOptionId: true
+          }
+        },
         quiz: {
           include: {
             questions: {
@@ -486,13 +532,23 @@ export const submitQuizAttempt = async (req, res, next) => {
       }
     }
 
+    const existingAnswerMap = new Map(
+      (attempt.answers || []).map((answer) => [
+        answer.questionId,
+        answer.selectedOptionId
+      ])
+    );
+
     const answerRecords = attempt.quiz.questions.map(question => {
       const submittedAnswer = answers.find(
         answer => answer.questionId === question.id
       );
 
+      // Preserve saved DB answer if question is omitted; honor explicit null to clear.
       const selectedOptionId =
-        submittedAnswer?.selectedOptionId ?? null;
+        submittedAnswer !== undefined
+          ? submittedAnswer.selectedOptionId
+          : (existingAnswerMap.get(question.id) ?? null);
 
       const selectedOption = question.options.find(
         option => option.id === selectedOptionId

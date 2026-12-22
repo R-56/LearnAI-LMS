@@ -24,6 +24,7 @@ export default function QuizAttempt() {
   const [saveStatus, setSaveStatus] = useState('saved')
 
   const submittedRef = useRef(false)
+  const startPromiseRef = useRef(null)
   const saveTimers = useRef(new Map())
   const pendingValues = useRef(new Map())
   const pendingSaves = useRef(new Map())
@@ -32,12 +33,21 @@ export default function QuizAttempt() {
   useEffect(() => {
     let active = true
 
+    if (!startPromiseRef.current || startPromiseRef.current.quizId !== quizId) {
+      startPromiseRef.current = {
+        quizId,
+        promise: api.post(`/quiz-attempts/${quizId}/start`),
+      }
+    }
+
+    const requestPromise = startPromiseRef.current.promise
+
     async function startAttempt() {
       try {
         setLoading(true)
         setError('')
 
-        const response = await api.post(`/quiz-attempts/${quizId}/start`)
+        const response = await requestPromise
 
         if (!response.data.success) {
           throw new Error(response.data.message || 'Unable to start quiz.')
@@ -50,10 +60,16 @@ export default function QuizAttempt() {
 
           setAnswers(
             Object.fromEntries(
-              (data.answers || []).map((answer) => [
-                answer.questionId,
-                answer.selectedOptionId,
-              ])
+              (data.answers || [])
+                .filter(
+                  (answer) =>
+                    answer.selectedOptionId !== null &&
+                    answer.selectedOptionId !== undefined
+                )
+                .map((answer) => [
+                  answer.questionId,
+                  answer.selectedOptionId,
+                ])
             )
           )
 
@@ -215,10 +231,12 @@ export default function QuizAttempt() {
     try {
       await flushPendingSaves()
 
-      const formattedAnswers = attempt.questions.map((question) => ({
-        questionId: question.id,
-        selectedOptionId: answers[question.id] || null,
-      }))
+      const formattedAnswers = attempt.questions
+        .filter((question) => Object.prototype.hasOwnProperty.call(answers, question.id))
+        .map((question) => ({
+          questionId: question.id,
+          selectedOptionId: answers[question.id] ?? null,
+        }))
 
       const response = await api.post(
         `/quiz-attempts/${attempt.attemptId}/submit`,
