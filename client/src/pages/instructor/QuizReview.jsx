@@ -9,14 +9,18 @@ import {
   Send,
   LoaderCircle,
   AlertCircle,
+  Save,
+  Settings2,
 } from 'lucide-react'
 import api from '../../services/api'
 
 export default function QuizReview() {
   const { quizId } = useParams()
   const navigate = useNavigate()
-
   const [quiz, setQuiz] = useState(null)
+  const [allowRetakes, setAllowRetakes] = useState(false)
+  const [maxAttempts, setMaxAttempts] = useState(1)
+  const [savingPolicy, setSavingPolicy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState('')
   const [error, setError] = useState('')
@@ -28,7 +32,11 @@ export default function QuizReview() {
       setError('')
 
       const response = await api.get(`/quiz-review/${quizId}/review`)
-      setQuiz(response.data.data)
+      const quizData = response.data.data
+
+      setQuiz(quizData)
+      setAllowRetakes(quizData.allowRetakes ?? false)
+      setMaxAttempts(quizData.maxAttempts ?? 1)
     } catch (err) {
       setError(
         err.response?.data?.message || 'Unable to load quiz questions'
@@ -61,6 +69,43 @@ export default function QuizReview() {
       )
     } finally {
       setActionLoading('')
+    }
+  }
+
+  const handleSavePolicy = async () => {
+    setError('')
+    setMessage('')
+
+    const attempts = Number(maxAttempts)
+
+    if (!Number.isInteger(attempts) || attempts < 1 || attempts > 10) {
+      setError('Maximum attempts must be between 1 and 10.')
+      return
+    }
+
+    try {
+      setSavingPolicy(true)
+
+      const response = await api.patch(
+        `/quiz-review/${quizId}/retake-policy`,
+        {
+          allowRetakes,
+          maxAttempts: attempts,
+        }
+      )
+
+      setAllowRetakes(response.data.data.allowRetakes)
+      setMaxAttempts(response.data.data.maxAttempts)
+      setMessage(response.data.message || 'Retake policy saved successfully.')
+
+      await fetchQuiz()
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        'Unable to save retake policy.'
+      )
+    } finally {
+      setSavingPolicy(false)
     }
   }
 
@@ -288,6 +333,86 @@ export default function QuizReview() {
           )}
         </article>
       ))}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="rounded-xl bg-violet-50 p-3 text-violet-600">
+            <Settings2 size={22} />
+          </div>
+
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Quiz Retake Policy
+            </h2>
+            <p className="text-sm text-slate-500">
+              Configure how many times students can attempt this quiz.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-6 flex items-center justify-between gap-4">
+          <div>
+            <p className="font-semibold text-slate-800">Allow retakes</p>
+            <p className="text-sm text-slate-500">
+              Allow students to attempt the quiz again.
+            </p>
+          </div>
+
+          <input
+            type="checkbox"
+            checked={allowRetakes}
+            disabled={quiz.status !== 'DRAFT' || savingPolicy}
+            onChange={(event) => setAllowRetakes(event.target.checked)}
+            className="h-5 w-5 accent-violet-600"
+          />
+        </div>
+
+        <div className="mt-5">
+          <label
+            htmlFor="maxAttempts"
+            className="mb-2 block text-sm font-semibold text-slate-700"
+          >
+            Maximum attempts
+          </label>
+
+          <input
+            id="maxAttempts"
+            type="number"
+            min="1"
+            max="10"
+            value={maxAttempts}
+            disabled={!allowRetakes || quiz.status !== 'DRAFT' || savingPolicy}
+            onChange={(event) => setMaxAttempts(event.target.value)}
+            className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-violet-500 disabled:bg-slate-100"
+          />
+
+          <p className="mt-2 text-xs text-slate-500">
+            Students can attempt this quiz up to {allowRetakes ? maxAttempts : 1} time(s).
+          </p>
+        </div>
+
+        {quiz.status === 'DRAFT' && (
+          <button
+            type="button"
+            onClick={handleSavePolicy}
+            disabled={savingPolicy}
+            className="mt-5 flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {savingPolicy ? (
+              <LoaderCircle size={17} className="animate-spin" />
+            ) : (
+              <Save size={17} />
+            )}
+            Save Retake Policy
+          </button>
+        )}
+
+        {quiz.status !== 'DRAFT' && (
+          <p className="mt-4 text-sm text-amber-700">
+            Retake policy is locked after publishing.
+          </p>
+        )}
+      </section>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">

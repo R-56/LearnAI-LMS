@@ -113,6 +113,9 @@ export default function QuizResult() {
     100,
     Math.max(0, Number(result.percentage) || 0)
   )
+const canRetake = result.canRetake === true
+const remainingAttempts = result.remainingAttempts ?? 0
+const allowRetakes = result.allowRetakes === true
 
   return (
     <div className="mx-auto max-w-4xl space-y-7">
@@ -323,6 +326,42 @@ export default function QuizResult() {
           </article>
         ))
       )}
+{/* Retake Assessment */}
+<div className="rounded-2xl border border-violet-200 bg-violet-50 p-5">
+  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div>
+      <h3 className="text-lg font-bold text-slate-900">
+        Retake Assessment
+      </h3>
+
+      <p className="mt-1 text-sm text-slate-600">
+        {canRetake
+          ? `You have ${remainingAttempts} attempt(s) remaining.`
+          : !allowRetakes
+            ? 'Retakes are disabled for this assessment.'
+            : 'You have reached the maximum number of attempts.'}
+      </p>
+    </div>
+
+    <button
+      type="button"
+      disabled={!canRetake}
+      onClick={() =>
+        navigate(`/student/quizzes/${result.quiz.id}/attempt`)
+      }
+      className={`rounded-xl px-6 py-3 font-semibold text-white transition ${
+        canRetake
+          ? 'bg-violet-600 hover:bg-violet-700'
+          : 'cursor-not-allowed bg-slate-400'
+      }`}
+    >
+      <span className="inline-flex items-center gap-2">
+        <span>↻</span>
+        Retake Assessment
+      </span>
+    </button>
+  </div>
+</div>
 
       <button
         onClick={() => navigate('/student/quizzes')}

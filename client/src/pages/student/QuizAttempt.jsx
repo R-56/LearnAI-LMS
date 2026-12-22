@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
@@ -22,9 +21,14 @@ export default function QuizAttempt() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
+  const [saveStatus, setSaveStatus] = useState('saved')
 
   const submittedRef = useRef(false)
+  const saveTimers = useRef(new Map())
+  const pendingValues = useRef(new Map())
+  const pendingSaves = useRef(new Map())
 
+  // Start or resume an existing quiz attempt
   useEffect(() => {
     let active = true
 
@@ -33,9 +37,7 @@ export default function QuizAttempt() {
         setLoading(true)
         setError('')
 
-        const response = await api.post(
-          `/quiz-attempts/${quizId}/start`
-        )
+        const response = await api.post(`/quiz-attempts/${quizId}/start`)
 
         if (!response.data.success) {
           throw new Error(response.data.message || 'Unable to start quiz.')
@@ -45,6 +47,16 @@ export default function QuizAttempt() {
           const data = response.data.data
 
           setAttempt(data)
+
+          setAnswers(
+            Object.fromEntries(
+              (data.answers || []).map((answer) => [
+                answer.questionId,
+                answer.selectedOptionId,
+              ])
+            )
+          )
+
           setSecondsLeft(
             Math.max(
               0,
@@ -56,11 +68,36 @@ export default function QuizAttempt() {
         }
       } catch (err) {
         if (active) {
-          setError(
-            err.response?.data?.message ||
-            err.message ||
-            'Unable to start this assessment.'
-          )
+          const data = err.response?.data?.data
+
+          // Resume an active attempt if API returns HTTP 409
+          if (err.response?.status === 409 && data?.questions) {
+            setAttempt(data)
+
+            setAnswers(
+              Object.fromEntries(
+                (data.answers || []).map((answer) => [
+                  answer.questionId,
+                  answer.selectedOptionId,
+                ])
+              )
+            )
+
+            setSecondsLeft(
+              Math.max(
+                0,
+                Math.floor(
+                  (new Date(data.expiresAt).getTime() - Date.now()) / 1000
+                )
+              )
+            )
+          } else {
+            setError(
+              err.response?.data?.message ||
+                err.message ||
+                'Unable to start this assessment.'
+            )
+          }
         }
       } finally {
         if (active) setLoading(false)
@@ -74,6 +111,100 @@ export default function QuizAttempt() {
     }
   }, [quizId])
 
+  // Clear pending timers on unmount
+  useEffect(() => {
+    return () => {
+      saveTimers.current.forEach((timer) => window.clearTimeout(timer))
+      saveTimers.current.clear()
+    }
+  }, [])
+
+  // Save the latest answer for one question
+  const saveAnswerNow = useCallback(
+    (questionId) => {
+      const selectedOptionId = pendingValues.current.get(questionId)
+
+      if (selectedOptionId === undefined || !attempt?.attemptId) {
+        return Promise.resolve()
+      }
+
+      const previous =
+        pendingSaves.current.get(questionId) || Promise.resolve()
+
+      const request = previous
+        .catch(() => {})
+        .then(() =>
+          api.patch(`/quiz-attempts/${attempt.attemptId}/answer`, {
+            questionId,
+            selectedOptionId,
+          })
+        )
+        .then(() => {
+          if (pendingValues.current.get(questionId) === selectedOptionId) {
+            pendingValues.current.delete(questionId)
+          }
+
+          if (pendingValues.current.size === 0) {
+            setSaveStatus('saved')
+          }
+        })
+        .catch((err) => {
+          setSaveStatus('error')
+          throw err
+        })
+
+      pendingSaves.current.set(questionId, request)
+
+      return request
+    },
+    [attempt?.attemptId]
+  )
+
+  // Debounce answer saving
+  const queueAnswerSave = useCallback(
+    (questionId, selectedOptionId) => {
+      pendingValues.current.set(questionId, selectedOptionId)
+      setSaveStatus('saving')
+
+      const existingTimer = saveTimers.current.get(questionId)
+
+      if (existingTimer) {
+        window.clearTimeout(existingTimer)
+      }
+
+      const timer = window.setTimeout(() => {
+        saveTimers.current.delete(questionId)
+
+        saveAnswerNow(questionId).catch((err) => {
+          console.error('Autosave failed:', err)
+        })
+      }, 350)
+
+      saveTimers.current.set(questionId, timer)
+    },
+    [saveAnswerNow]
+  )
+
+  // Save pending answers before submission
+  const flushPendingSaves = useCallback(async () => {
+    const questionIds = [...pendingValues.current.keys()]
+
+    questionIds.forEach((questionId) => {
+      const timer = saveTimers.current.get(questionId)
+
+      if (timer) {
+        window.clearTimeout(timer)
+      }
+
+      saveTimers.current.delete(questionId)
+    })
+
+    await Promise.all(
+      questionIds.map((questionId) => saveAnswerNow(questionId))
+    )
+  }, [saveAnswerNow])
+
+  // Submit quiz
   const submitQuiz = useCallback(async () => {
     if (!attempt || submittedRef.current) return
 
@@ -82,6 +213,8 @@ export default function QuizAttempt() {
     setError('')
 
     try {
+      await flushPendingSaves()
+
       const formattedAnswers = attempt.questions.map((question) => ({
         questionId: question.id,
         selectedOptionId: answers[question.id] || null,
@@ -89,28 +222,30 @@ export default function QuizAttempt() {
 
       const response = await api.post(
         `/quiz-attempts/${attempt.attemptId}/submit`,
-        { answers: formattedAnswers }
+        {
+          answers: formattedAnswers,
+        }
       )
 
       if (!response.data.success) {
         throw new Error(response.data.message || 'Submission failed.')
       }
 
-     navigate(
-  `/student/quizzes/attempts/${attempt.attemptId}/result`
-)
+      navigate(`/student/quizzes/attempts/${attempt.attemptId}/result`)
     } catch (err) {
       submittedRef.current = false
+
       setError(
         err.response?.data?.message ||
-        err.message ||
-        'Unable to submit your assessment.'
+          err.message ||
+          'Unable to submit your assessment.'
       )
     } finally {
       setSubmitting(false)
     }
-}, [attempt, answers, navigate])
+  }, [attempt, answers, navigate, flushPendingSaves])
 
+  // Countdown timer
   useEffect(() => {
     if (!attempt || result || secondsLeft === null) return
 
@@ -133,11 +268,13 @@ export default function QuizAttempt() {
     return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
   }
 
+  // Loading screen
   if (loading) {
     return (
       <div className="flex min-h-96 items-center justify-center">
         <div className="text-center">
           <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-violet-200 border-t-violet-600" />
+
           <p className="mt-4 text-sm text-slate-500">
             Starting your assessment...
           </p>
@@ -146,13 +283,16 @@ export default function QuizAttempt() {
     )
   }
 
+  // Error screen
   if (error && !attempt && !result) {
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-6">
         <AlertCircle className="text-red-600" size={24} />
+
         <h2 className="mt-3 font-bold text-red-800">
           Unable to start assessment
         </h2>
+
         <p className="mt-2 text-sm text-red-700">{error}</p>
 
         <button
@@ -165,6 +305,7 @@ export default function QuizAttempt() {
     )
   }
 
+  // Result screen
   if (result) {
     return (
       <div className="mx-auto max-w-2xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
@@ -183,6 +324,7 @@ export default function QuizAttempt() {
         <div className="mt-7 grid grid-cols-2 gap-4">
           <div className="rounded-2xl bg-slate-50 p-5">
             <p className="text-sm text-slate-500">Your score</p>
+
             <p className="mt-2 text-3xl font-bold text-violet-700">
               {result.score ?? 0}
             </p>
@@ -190,6 +332,7 @@ export default function QuizAttempt() {
 
           <div className="rounded-2xl bg-slate-50 p-5">
             <p className="text-sm text-slate-500">Percentage</p>
+
             <p className="mt-2 text-3xl font-bold text-slate-900">
               {result.percentage ?? 0}%
             </p>
@@ -197,7 +340,8 @@ export default function QuizAttempt() {
         </div>
 
         <p className="mt-4 text-sm text-slate-500">
-          Correct answers: {result.correctAnswers ?? 0} / {result.totalQuestions ?? attempt.questions.length}
+          Correct answers: {result.correctAnswers ?? 0} /{' '}
+          {result.totalQuestions ?? attempt.questions.length}
         </p>
 
         <button
@@ -221,7 +365,6 @@ export default function QuizAttempt() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -235,6 +378,24 @@ export default function QuizAttempt() {
 
           <p className="mt-1 text-sm text-slate-500">
             Question {currentIndex + 1} of {questions.length}
+          </p>
+
+          <p className="mt-2 text-xs font-medium" aria-live="polite">
+            {saveStatus === 'saving' && (
+              <span className="text-amber-600">Saving answers...</span>
+            )}
+
+            {saveStatus === 'saved' && (
+              <span className="text-emerald-600">
+                ✓ All answers saved
+              </span>
+            )}
+
+            {saveStatus === 'error' && (
+              <span className="text-red-600">
+                Save failed — check your connection and try selecting again.
+              </span>
+            )}
           </p>
         </div>
 
@@ -276,6 +437,7 @@ export default function QuizAttempt() {
           {question.text}
         </h2>
 
+        {/* Options */}
         <div className="mt-7 space-y-3">
           {question.options.map((option, index) => {
             const selected = answers[question.id] === option.id
@@ -285,12 +447,14 @@ export default function QuizAttempt() {
                 key={option.id}
                 type="button"
                 disabled={submitting}
-                onClick={() =>
+                onClick={() => {
                   setAnswers((previous) => ({
                     ...previous,
                     [question.id]: option.id,
                   }))
-                }
+
+                  queueAnswerSave(question.id, option.id)
+                }}
                 className={`flex w-full items-center gap-4 rounded-xl border p-4 text-left transition ${
                   selected
                     ? 'border-violet-500 bg-violet-50 ring-2 ring-violet-100'
@@ -361,6 +525,7 @@ export default function QuizAttempt() {
           <span>
             {answeredCount} of {questions.length} answered
           </span>
+
           <span>Unanswered questions will be submitted as blank.</span>
         </div>
       </div>

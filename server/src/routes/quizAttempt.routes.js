@@ -6,7 +6,9 @@ import {
   startQuizAttempt,
   submitQuizAttempt,
   getQuizAttemptResult,
-  getQuizAttemptHistory
+  getQuizAttemptHistory,
+  saveQuizAnswer
+
 } from "../controllers/quizAttempt.controller.js";
 import {
   authenticate,
@@ -14,7 +16,12 @@ import {
 } from "../middleware/auth.middleware.js";
 
 const router = Router();
-
+router.patch(
+  "/:attemptId/answer",
+  authenticate,
+  authorize("STUDENT"),
+  saveQuizAnswer
+);
 
 router.get(
   "/history",
