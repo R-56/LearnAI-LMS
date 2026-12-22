@@ -25,7 +25,7 @@ export default function InstructorDashboard() {
 
     const fetchCourses = async () => {
       try {
-        const response = await api.get('/courses')
+        const response = await api.get('/courses/my')
         const data = response.data
 
         const courseList = Array.isArray(data)
@@ -168,7 +168,15 @@ export default function InstructorDashboard() {
           </div>
         ) : (
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {courses.slice(0, 6).map((course) => (
+            {courses.slice(0, 6).map((course) => {
+              const statusClass =
+                course.status === 'PUBLISHED'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : course.status === 'ARCHIVED'
+                    ? 'bg-slate-100 text-slate-600'
+                    : 'bg-amber-50 text-amber-700'
+
+              return (
               <article
                 key={course.id}
                 className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md"
@@ -177,8 +185,8 @@ export default function InstructorDashboard() {
                   <div className="rounded-xl bg-violet-50 p-3 text-violet-600">
                     <BookOpen size={22} />
                   </div>
-                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-                    {course.status || 'Course'}
+                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusClass}`}>
+                    {course.status || 'DRAFT'}
                   </span>
                 </div>
 
@@ -199,7 +207,8 @@ export default function InstructorDashboard() {
                   </Link>
                 </div>
               </article>
-            ))}
+              )
+            })}
           </div>
         )}
       </section>

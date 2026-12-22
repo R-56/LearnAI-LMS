@@ -1,4 +1,4 @@
-﻿import quizAttemptRoutes from "./routes/quizAttempt.routes.js";
+import quizAttemptRoutes from "./routes/quizAttempt.routes.js";
 import quizReviewRoutes from "./routes/quizReview.routes.js";
 import aiQuizRoutes from "./routes/aiQuiz.routes.js";
 import materialRoutes from "./routes/material.routes.js";
@@ -16,9 +16,84 @@ const app = express();
 
 app.use(helmet());
 
-app.use(cors({
-  origin: process.env.CLIENT_URL || "http://localhost:5174"
-}));
+const DEV_ALLOWED_ORIGINS = [
+  "http://localhost:5173",
+  "http://localhost:5174"
+];
+
+export const buildAllowedOrigins = ({
+  clientUrl = process.env.CLIENT_URL,
+  nodeEnv = process.env.NODE_ENV
+} = {}) => {
+  const allowed = new Set();
+
+  if (typeof clientUrl === "string" && clientUrl.trim()) {
+    for (const rawOrigin of clientUrl.split(",")) {
+      const candidate = rawOrigin.trim();
+      if (!candidate || candidate === "*") continue;
+
+      try {
+        const parsed = new URL(candidate);
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.pathname === "/" &&
+          !parsed.search &&
+          !parsed.hash
+        ) {
+          allowed.add(parsed.origin);
+        }
+      } catch {
+        // Ignore invalid origin entries safely.
+      }
+    }
+  }
+
+  if (nodeEnv !== "production") {
+    for (const origin of DEV_ALLOWED_ORIGINS) {
+      allowed.add(origin);
+    }
+  }
+
+  return allowed;
+};
+
+export const createCorsOptions = (envOptions) => {
+  let cachedKey = null;
+  let cachedAllowed = null;
+
+  return {
+    origin: (origin, callback) => {
+      // Allow requests without an Origin header (CLI, server-to-server, health checks).
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      const clientUrl =
+        envOptions && Object.prototype.hasOwnProperty.call(envOptions, "clientUrl")
+          ? envOptions.clientUrl
+          : process.env.CLIENT_URL;
+      const nodeEnv =
+        envOptions && Object.prototype.hasOwnProperty.call(envOptions, "nodeEnv")
+          ? envOptions.nodeEnv
+          : process.env.NODE_ENV;
+      const cacheKey = `${nodeEnv ?? ""}\0${clientUrl ?? ""}`;
+
+      if (cacheKey !== cachedKey) {
+        cachedAllowed = buildAllowedOrigins({ clientUrl, nodeEnv });
+        cachedKey = cacheKey;
+      }
+
+      if (cachedAllowed.has(origin)) {
+        return callback(null, true);
+      }
+
+      // Omit Access-Control-Allow-Origin without throwing a 500 error.
+      return callback(null, false);
+    }
+  };
+};
+
+app.use(cors(createCorsOptions()));
 
 app.use(express.json({ limit: "1mb" }));
 app.use(morgan("dev"));

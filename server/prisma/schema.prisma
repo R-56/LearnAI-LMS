@@ -190,6 +190,9 @@ model QuizAttempt {
 
   answers Answer[]
 
+  // Note: migration 20261222092600_prevent_duplicate_active_quiz_attempts adds a PostgreSQL
+  // partial unique index "QuizAttempt_active_student_quiz_unique" on ("studentId", "quizId")
+  // WHERE "status" = 'IN_PROGRESS'. Keep it intact in future migrations.
   @@index([studentId, quizId])
   @@index([status])
 }
