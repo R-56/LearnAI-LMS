@@ -7,6 +7,27 @@ LearnAI-LMS is a full-stack Learning Management System (LMS) that helps instruct
 AI-generated questions are saved as drafts for instructor review and approval before publication. Students can browse published courses, enroll, access learning materials, take timed quizzes, and review their scores and attempt history.
 
 The project focuses on a practical human-in-the-loop AI learning workflow: AI assists with question creation, while instructors remain responsible for approving assessment content.
+
+## 📸 Screenshots
+
+### Authentication (Login)
+![Login](docs/screenshots/login.png)
+
+### Instructor Dashboard
+![Instructor Dashboard](docs/screenshots/instructor-dashboard.png)
+
+### Course Materials
+![Course Materials](docs/screenshots/course-materials.png)
+
+### AI Quiz Review & Approval
+![AI Quiz Review](docs/screenshots/ai-quiz-review.png)
+
+### Student Quiz Interface
+![Student Quiz](docs/screenshots/student-quiz.png)
+
+### Quiz Result & Attempt History
+![Quiz Result and History](docs/screenshots/quiz-result-history.png)
+
 ✨ Features
 👩‍🏫 Instructor Workspace
 - Create, update, publish, and unpublish courses.
