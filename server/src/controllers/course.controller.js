@@ -256,3 +256,38 @@ export const getCourseById = async (req, res) => {
     });
   }
 };
+
+export const getMyCourses = async (req, res) => {
+  try {
+    const courses = await prisma.course.findMany({
+      where: {
+        instructorId: req.user.id
+      },
+      include: {
+        _count: {
+          select: {
+            enrollments: true,
+            materials: true,
+            quizzes: true
+          }
+        }
+      },
+      orderBy: {
+        createdAt: "desc"
+      }
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: courses.length,
+      courses
+    });
+  } catch (error) {
+    console.error("Get instructor courses error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch your courses"
+    });
+  }
+};

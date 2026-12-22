@@ -119,6 +119,8 @@ model Quiz {
   title            String
   description      String?    @db.Text
   durationMinutes  Int        @default(15)
+  allowRetakes Boolean @default(false)
+   maxAttempts  Int     @default(1)
   shuffleQuestions Boolean    @default(true)
   shuffleOptions   Boolean    @default(true)
   status           QuizStatus @default(DRAFT)

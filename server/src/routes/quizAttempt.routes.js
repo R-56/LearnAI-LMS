@@ -2,17 +2,33 @@
 import { Router } from "express";
 
 import {
+  getAvailableQuizzes,
   startQuizAttempt,
   submitQuizAttempt,
-  getQuizAttemptResult
+  getQuizAttemptResult,
+  getQuizAttemptHistory
 } from "../controllers/quizAttempt.controller.js";
-
 import {
   authenticate,
   authorize
 } from "../middleware/auth.middleware.js";
 
 const router = Router();
+
+
+router.get(
+  "/history",
+  authenticate,
+  authorize("STUDENT"),
+  getQuizAttemptHistory
+);
+router.get(
+  "/available",
+  authenticate,
+  authorize("STUDENT"),
+  getAvailableQuizzes
+);
+
 
 router.post(
   "/:quizId/start",
